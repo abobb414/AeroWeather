@@ -629,14 +629,30 @@ window.__sceneWeather = weatherScene;
 
 // 自动获取位置权限并加载天气
 function autoLoadLocation() {
+  let settled = false;
+  const useFallback = (reason) => {
+    if (settled) return;
+    settled = true;
+    if (reason) console.log('定位失败，加载默认城市:', reason);
+    load(POPULAR_CITIES[0]);
+  };
+
   if (!navigator.geolocation) {
     toast('当前浏览器不支持定位，加载默认城市');
-    load(POPULAR_CITIES[0]);
+    useFallback();
     return;
   }
 
+  /* 应用内浏览器的 WebView 可能两个回调都不触发（既不给坐标也不报错），
+     浏览器自己的 timeout 选项在那种环境里同样无效 —— 只等它就会永久「载入中」。
+     所以自己兜一个底：超时即落到默认城市，晚到的定位结果不再覆盖已渲染的内容。 */
+  const watchdog = setTimeout(() => useFallback('定位无响应'), 6000);
+
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(watchdog);
       load({
         name: '我的位置',
         admin1: '',
@@ -646,8 +662,8 @@ function autoLoadLocation() {
       });
     },
     (err) => {
-      console.log('定位失败，加载默认城市:', err.message);
-      load(POPULAR_CITIES[0]);
+      clearTimeout(watchdog);
+      useFallback(err.message);
     },
     { enableHighAccuracy: true, timeout: 8000, maximumAge: 300000 },
   );
