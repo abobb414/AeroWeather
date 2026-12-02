@@ -464,11 +464,48 @@ function renderAir(report) {
 
 /* ---------- 取数 ---------- */
 
+const LAST_CITY_KEY = 'aeroweather_last_city_v1';
+
+function readLastCity() {
+  try {
+    const raw = localStorage.getItem(LAST_CITY_KEY);
+    if (!raw) return null;
+    const c = JSON.parse(raw);
+    if (!c || !Number.isFinite(Number(c.lat)) || !Number.isFinite(Number(c.lon))) return null;
+    return {
+      name: String(c.name || '我的位置'),
+      admin1: String(c.admin1 || ''),
+      country: String(c.country || ''),
+      lat: Number(c.lat),
+      lon: Number(c.lon),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveLastCity(city) {
+  if (!city || !Number.isFinite(Number(city.lat)) || !Number.isFinite(Number(city.lon))) return;
+  try {
+    localStorage.setItem(LAST_CITY_KEY, JSON.stringify({
+      name: city.name || '我的位置',
+      admin1: city.admin1 || '',
+      country: city.country || '',
+      lat: Number(city.lat),
+      lon: Number(city.lon),
+    }));
+  } catch {
+    // 隐私模式或存储已满时静默忽略
+  }
+}
+
 let loadSeq = 0;
+let userInteracted = false;
 
 async function load(city) {
   if (!city) return;
   const seq = ++loadSeq;
+  saveLastCity(city);
   document.body.classList.add('is-loading');
 
   try {
@@ -568,6 +605,7 @@ ui.searchResults.addEventListener('click', (e) => {
 });
 
 function pick(city) {
+  userInteracted = true;
   closeResults();
   ui.searchInput.value = '';
   ui.searchInput.blur();
@@ -582,6 +620,7 @@ document.addEventListener('click', (e) => {
 
 ui.locationBtn.addEventListener('click', () => {
   if (!navigator.geolocation) { toast('当前浏览器不支持定位'); return; }
+  userInteracted = true;
   toast('正在定位…');
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => load({
@@ -592,7 +631,8 @@ ui.locationBtn.addEventListener('click', () => {
       lon: coords.longitude,
     }),
     (err) => toast(err.code === err.PERMISSION_DENIED ? '定位权限被拒绝' : '定位失败'),
-    { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 },
+    // 天气只需城市级精度：关闭高精度 GPS，避免室内/桌面端长时间等待或超时
+    { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 },
   );
 });
 
@@ -627,45 +667,38 @@ window.__sunAnchors = (rise, set) => {
 window.__glassLayer = glassLayer;
 window.__sceneWeather = weatherScene;
 
-// 自动获取位置权限并加载天气
+// 首屏立即用上次记忆的城市（或默认城市）渲染，绝不干等定位；
+// 同时在后台静默获取粗定位，拿到新坐标后再自动刷新。
 function autoLoadLocation() {
-  let settled = false;
-  const useFallback = (reason) => {
-    if (settled) return;
-    settled = true;
-    if (reason) console.log('定位失败，加载默认城市:', reason);
-    load(POPULAR_CITIES[0]);
-  };
+  const initialCity = readLastCity() || POPULAR_CITIES[0];
+  load(initialCity);
 
-  if (!navigator.geolocation) {
-    toast('当前浏览器不支持定位，加载默认城市');
-    useFallback();
-    return;
-  }
-
-  /* 应用内浏览器的 WebView 可能两个回调都不触发（既不给坐标也不报错），
-     浏览器自己的 timeout 选项在那种环境里同样无效 —— 只等它就会永久「载入中」。
-     所以自己兜一个底：超时即落到默认城市，晚到的定位结果不再覆盖已渲染的内容。 */
-  const watchdog = setTimeout(() => useFallback('定位无响应'), 6000);
+  if (!navigator.geolocation) return;
 
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(watchdog);
+      if (userInteracted) return;
+      const lat = coords.latitude;
+      const lon = coords.longitude;
+      // 坐标几乎没变且当前已经是「我的位置」，跳过重复刷新避免画面闪烁
+      const sameSpot = initialCity.name === '我的位置'
+        && Math.abs(lat - initialCity.lat) < 0.01
+        && Math.abs(lon - initialCity.lon) < 0.01;
+      if (sameSpot) return;
       load({
         name: '我的位置',
         admin1: '',
         country: '',
-        lat: coords.latitude,
-        lon: coords.longitude,
+        lat,
+        lon,
       });
     },
     (err) => {
-      clearTimeout(watchdog);
-      useFallback(err.message);
+      // 首屏已经加载了兜底城市，静默定位失败不打扰用户
+      console.log('后台定位未完成，继续使用初始城市:', err && err.message);
     },
-    { enableHighAccuracy: true, timeout: 8000, maximumAge: 300000 },
+    // 城市级天气不需要 GPS 高精度；允许复用 15 分钟内的系统位置缓存
+    { enableHighAccuracy: false, timeout: 6000, maximumAge: 15 * 60 * 1000 },
   );
 }
 

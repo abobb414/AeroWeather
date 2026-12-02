@@ -181,6 +181,23 @@ const withDeadline = (promise, ms, label) => Promise.race([
 ]);
 
 /**
+ * 兼容旧版手机浏览器（iOS < 16.4 Safari / 老旧安卓 WebView 没有 AbortSignal.timeout）的限时 fetch。
+ * 同时防止海外接口（如 Open-Meteo）在国内移动网络丢包时无限挂起。
+ */
+async function fetchWithTimeout(url, timeoutMs, options = {}) {
+  if (typeof AbortController === 'undefined') {
+    return withDeadline(fetch(url, options), timeoutMs, '网络请求');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * 彩云返回的是「带时区偏移的 ISO 串」（如 2026-09-25T20:00+08:00）。
  * 看板里的逐时/逐日组件按「本地墙上时间」渲染，所以统一转成
  * 无时区的 YYYY-MM-DDTHH:mm，语义与 Open-Meteo 的返回保持一致。
@@ -241,9 +258,7 @@ let caiyunProxyReady = null;
 async function probeCaiyunProxy() {
   if (caiyunProxyReady !== null) return caiyunProxyReady;
   try {
-    const res = await fetch(`${CAIYUN_PROXY_BASE}?health=1`, {
-      signal: AbortSignal.timeout(4000),
-    });
+    const res = await fetchWithTimeout(`${CAIYUN_PROXY_BASE}?health=1`, 4000);
     const info = res.ok ? await res.json() : null;
     caiyunProxyReady = Boolean(info && info.ok && info.hasToken);
   } catch {
@@ -263,9 +278,9 @@ async function probeCaiyunProxy() {
  *    没有 `max-age`），所以拿掉它不会引入「页面显示旧数据」的问题。
  */
 async function caiyunViaProxy(pathAndQuery, timeout = 12000) {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${CAIYUN_PROXY_BASE}?p=${encodeURIComponent(pathAndQuery)}`,
-    { signal: AbortSignal.timeout(timeout) },
+    timeout,
   );
   let payload = null;
   try {
@@ -411,8 +426,9 @@ async function searchCitiesOnline(q) {
     if (!/[省市区县旗州]$/.test(q)) variants.add(`${q}市`);
   }
 
-  const batches = await Promise.all([...variants].map((v) => fetch(
+  const batches = await Promise.all([...variants].map((v) => fetchWithTimeout(
     `${base}?name=${encodeURIComponent(v)}&count=8&language=zh&format=json`,
+    5000,
   )
     .then((res) => (res.ok ? res.json() : null))
     .then((d) => (d && d.results) || [])
@@ -614,7 +630,7 @@ async function fillDailyFromOpenMeteo(lat, lon, daily) {
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
       + '&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,sunrise,sunset&forecast_days=7&timezone=auto';
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url, 4000);
     if (!res.ok) return daily;
     const d = (await res.json()).daily || {};
     if (!Array.isArray(d.time)) return daily;
@@ -660,7 +676,7 @@ async function fetchOpenMeteoAir(lat, lon) {
     current: 'pm2_5,pm10,us_aqi',
     timezone: 'auto',
   });
-  const res = await fetch(`${OPEN_METEO_AIR_BASE}?${qs}`);
+  const res = await fetchWithTimeout(`${OPEN_METEO_AIR_BASE}?${qs}`, 4000);
   if (!res.ok) throw new Error(`Open-Meteo 空气质量返回 HTTP ${res.status}`);
   const cur = (await res.json()).current || {};
   return {
@@ -698,7 +714,7 @@ async function fetchOpenMeteoWeather(lat, lon) {
     forecast_days: '7',
     forecast_hours: '24',
   });
-  const res = await fetch(`${OPEN_METEO_BASE}?${qs}`);
+  const res = await fetchWithTimeout(`${OPEN_METEO_BASE}?${qs}`, 6000);
   if (!res.ok) throw new Error(`Open-Meteo 返回 HTTP ${res.status}`);
   const d = await res.json();
 

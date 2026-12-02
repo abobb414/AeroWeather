@@ -11,10 +11,11 @@
 <link rel="icon" type="image/png" href="assets/favicon-32.png?v=2" sizes="32x32">
 <link rel="apple-touch-icon" href="assets/favicon-180.png?v=2">
 
-<!-- 复用主站字体；取不到就退回系统字体，不影响这页的功能 -->
+<!-- 复用主站字体；异步加载，取不到就立刻退回系统字体，不阻塞首屏渲染 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
 
 <style>
 /* ============================================================
